@@ -91,6 +91,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
     }
     .subtitle {
@@ -101,6 +102,7 @@
     }
     .btn-group {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
       flex-shrink: 0;
     }
@@ -129,6 +131,10 @@
     #installBtn, #openExternalBtn {
       display: none;
       background: #ed8936;
+    }
+    #aiBtn.active {
+      background: #edc22e;
+      color: #fff;
     }
     .board-wrap {
       position: relative;
@@ -247,6 +253,7 @@
       <div class="btn-group">
         <button id="installBtn" type="button">앱 설치</button>
         <a id="openExternalBtn" class="open-link" href="./" target="_blank" rel="noopener">앱 열기</a>
+        <button id="aiBtn" type="button" aria-pressed="false">AI 데모</button>
         <button id="undoBtn" type="button" disabled>취소</button>
         <button id="newBtn" type="button">새 게임</button>
         <button id="settingsBtn" type="button" aria-label="설정">설정</button>
@@ -310,6 +317,8 @@
           openExternal: '앱 열기',
           undo: '취소',
           newGame: '새 게임',
+          aiDemo: 'AI 데모',
+          aiStop: 'AI 중지',
           settings: '설정',
           boardAria: '2048 게임 보드',
           winTitle: '2048 달성!',
@@ -335,6 +344,8 @@
           openExternal: 'Open',
           undo: 'Undo',
           newGame: 'New Game',
+          aiDemo: 'AI Demo',
+          aiStop: 'Stop AI',
           settings: 'Settings',
           boardAria: '2048 Game Board',
           winTitle: 'You Win!',
@@ -361,6 +372,7 @@
       const subtitleEl = document.getElementById('subtitle');
       const scoreEl = document.getElementById('scoreVal');
       const bestEl = document.getElementById('bestVal');
+      const aiBtn = document.getElementById('aiBtn');
       const undoBtn = document.getElementById('undoBtn');
       const newBtn = document.getElementById('newBtn');
       const settingsBtn = document.getElementById('settingsBtn');
@@ -420,6 +432,7 @@
         newBtn.textContent = t('newGame');
         settingsBtn.textContent = t('settings');
         settingsBtn.setAttribute('aria-label', t('settings'));
+        updateAIButton();
         canvas.setAttribute('aria-label', t('boardAria'));
         keepPlayingBtn.textContent = t('keepPlaying');
         retryBtn.textContent = t('retry');
@@ -632,6 +645,16 @@
       let animStart = 0;
       let animUntil = 0;
       let saveTimer = null;
+      let aiRunning = false;
+      let aiTimer = null;
+      const AI_STEP_MS = 175;
+
+      const SNAKE_WEIGHTS = [
+        [65536, 32768, 16384,  8192],
+        [  512,  1024,  2048,  4096],
+        [  256,   128,    64,    32],
+        [    2,     4,     8,    16]
+      ];
 
       const TILE_STYLE = {
         2:    { bg: '#eee4da', fg: '#776e65' },
@@ -845,6 +868,190 @@
         bgmToggleBtn.setAttribute('aria-pressed', String(bgm));
       }
 
+      function updateAIButton() {
+        aiBtn.textContent = aiRunning ? t('aiStop') : t('aiDemo');
+        aiBtn.classList.toggle('active', aiRunning);
+        aiBtn.setAttribute('aria-pressed', String(aiRunning));
+      }
+
+      // --- Expectimax AI Demo ---
+      function simulateMove(srcGrid, dir) {
+        const next = createEmptyGrid();
+        let moved = false;
+        let gained = 0;
+
+        const getCoord = (line, idx) => {
+          if (dir === 0) return [idx, line];
+          if (dir === 2) return [SIZE - 1 - idx, line];
+          if (dir === 3) return [line, idx];
+          return [line, SIZE - 1 - idx];
+        };
+
+        for (let line = 0; line < SIZE; line++) {
+          const items = [];
+          for (let idx = 0; idx < SIZE; idx++) {
+            const [r, c] = getCoord(line, idx);
+            if (srcGrid[r][c] !== 0) {
+              items.push({ val: srcGrid[r][c], r, c });
+            }
+          }
+
+          let targetIdx = 0;
+          let i = 0;
+          while (i < items.length) {
+            const cur = items[i];
+            const [tr, tc] = getCoord(line, targetIdx);
+            if (i + 1 < items.length && items[i + 1].val === cur.val) {
+              const merged = cur.val * 2;
+              next[tr][tc] = merged;
+              gained += merged;
+              moved = true;
+              i += 2;
+            } else {
+              next[tr][tc] = cur.val;
+              if (cur.r !== tr || cur.c !== tc) moved = true;
+              i += 1;
+            }
+            targetIdx++;
+          }
+        }
+        return { grid: next, moved, gained };
+      }
+
+      function evaluateGrid(g) {
+        let weighted = 0;
+        let empty = 0;
+        let smoothness = 0;
+        let maxVal = 0;
+
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const v = g[r][c];
+            if (v === 0) {
+              empty++;
+              continue;
+            }
+            if (v > maxVal) maxVal = v;
+            weighted += v * SNAKE_WEIGHTS[r][c];
+            const logV = Math.log2(v);
+            if (c + 1 < SIZE && g[r][c + 1] !== 0) {
+              smoothness -= Math.abs(logV - Math.log2(g[r][c + 1]));
+            }
+            if (r + 1 < SIZE && g[r + 1][c] !== 0) {
+              smoothness -= Math.abs(logV - Math.log2(g[r + 1][c]));
+            }
+          }
+        }
+
+        return weighted + empty * maxVal * 4 + smoothness * maxVal * 2;
+      }
+
+      function expectimax(g, depth, isPlayer) {
+        if (depth === 0) return evaluateGrid(g);
+
+        if (isPlayer) {
+          let bestVal = -Infinity;
+          for (let dir = 0; dir < 4; dir++) {
+            const res = simulateMove(g, dir);
+            if (!res.moved) continue;
+            const val = res.gained * 8 + expectimax(res.grid, depth - 1, false);
+            if (val > bestVal) bestVal = val;
+          }
+          return bestVal === -Infinity ? -1e9 : bestVal;
+        }
+
+        const empty = [];
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            if (g[r][c] === 0) empty.push([r, c]);
+          }
+        }
+        if (empty.length === 0) return evaluateGrid(g);
+
+        const maxSamples = 6;
+        const step = empty.length > maxSamples ? empty.length / maxSamples : 1;
+        let total = 0;
+        let count = 0;
+        for (let idx = 0; idx < empty.length; idx += step) {
+          const [r, c] = empty[Math.floor(idx)];
+          g[r][c] = 2;
+          total += 0.9 * expectimax(g, depth - 1, true);
+          g[r][c] = 4;
+          total += 0.1 * expectimax(g, depth - 1, true);
+          g[r][c] = 0;
+          count++;
+        }
+        return total / count;
+      }
+
+      function chooseBestMove(g) {
+        let emptyCount = 0;
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            if (g[r][c] === 0) emptyCount++;
+          }
+        }
+        const depth = emptyCount <= 4 ? 4 : 3;
+        let bestDir = -1;
+        let bestScore = -Infinity;
+
+        for (let dir = 0; dir < 4; dir++) {
+          const res = simulateMove(g, dir);
+          if (!res.moved) continue;
+          const val = res.gained * 8 + expectimax(res.grid, depth - 1, false);
+          if (val > bestScore) {
+            bestScore = val;
+            bestDir = dir;
+          }
+        }
+        return bestDir;
+      }
+
+      function scheduleNextAIStep() {
+        if (!aiRunning || document.hidden) return;
+        if (aiTimer) clearTimeout(aiTimer);
+        aiTimer = setTimeout(stepAI, AI_STEP_MS);
+      }
+
+      function stopAI() {
+        aiRunning = false;
+        if (aiTimer) {
+          clearTimeout(aiTimer);
+          aiTimer = null;
+        }
+        updateAIButton();
+      }
+
+      function startAI() {
+        SoundEngine.unlock();
+        if (over || (won && !keepPlaying)) {
+          startNewGame();
+        }
+        aiRunning = true;
+        updateAIButton();
+        scheduleNextAIStep();
+      }
+
+      function stepAI() {
+        aiTimer = null;
+        if (!aiRunning || document.hidden || settingsModal.classList.contains('active')) return;
+        if (over || (won && !keepPlaying)) {
+          stopAI();
+          return;
+        }
+        const dir = chooseBestMove(grid);
+        if (dir === -1) {
+          stopAI();
+          return;
+        }
+        move(dir);
+        if (over || (won && !keepPlaying)) {
+          stopAI();
+          return;
+        }
+        scheduleNextAIStep();
+      }
+
       function flushSave() {
         if (saveTimer) {
           clearTimeout(saveTimer);
@@ -1004,6 +1211,7 @@
 
       // Settings modal controls
       settingsBtn.addEventListener('click', () => {
+        if (aiRunning) stopAI();
         SoundEngine.unlock();
         updateAudioButtons();
         settingsModal.classList.add('active');
@@ -1054,9 +1262,11 @@
         };
         if (e.key in keyMap) {
           e.preventDefault();
+          if (aiRunning) stopAI();
           move(keyMap[e.key]);
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
           e.preventDefault();
+          if (aiRunning) stopAI();
           undo();
         }
       });
@@ -1081,6 +1291,7 @@
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
         if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+        if (aiRunning) stopAI();
         if (Math.abs(dx) > Math.abs(dy)) {
           move(dx > 0 ? 1 : 3);
         } else {
@@ -1092,9 +1303,25 @@
         tracking = false;
       });
 
-      newBtn.addEventListener('click', startNewGame);
-      retryBtn.addEventListener('click', startNewGame);
-      undoBtn.addEventListener('click', undo);
+      aiBtn.addEventListener('click', () => {
+        if (aiRunning) {
+          stopAI();
+        } else {
+          startAI();
+        }
+      });
+      newBtn.addEventListener('click', () => {
+        if (aiRunning) stopAI();
+        startNewGame();
+      });
+      retryBtn.addEventListener('click', () => {
+        if (aiRunning) stopAI();
+        startNewGame();
+      });
+      undoBtn.addEventListener('click', () => {
+        if (aiRunning) stopAI();
+        undo();
+      });
       keepPlayingBtn.addEventListener('click', () => {
         keepPlaying = true;
         updateUI();
@@ -1107,14 +1334,23 @@
             cancelAnimationFrame(rafId);
             rafId = null;
           }
+          if (aiTimer) {
+            clearTimeout(aiTimer);
+            aiTimer = null;
+          }
           SoundEngine.suspendForBackground();
           flushSave();
         } else {
           SoundEngine.resumeFromForeground();
           requestRender(0);
+          if (aiRunning) scheduleNextAIStep();
         }
       });
       window.addEventListener('pagehide', () => {
+        if (aiTimer) {
+          clearTimeout(aiTimer);
+          aiTimer = null;
+        }
         SoundEngine.suspendForBackground();
         flushSave();
       });
