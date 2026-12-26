@@ -112,7 +112,7 @@
       color: var(--text-light);
       font-size: 13px;
       font-weight: 700;
-      padding: 8px 12px;
+      padding: 8px 11px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
@@ -146,31 +146,67 @@
       border-radius: 8px;
       outline: none;
     }
-    .overlay {
+    .overlay, .settings-modal {
       position: absolute;
       inset: 0;
       border-radius: 8px;
-      background: rgba(238, 228, 218, 0.84);
+      background: rgba(238, 228, 218, 0.92);
       display: none;
       flex-direction: column;
       justify-content: center;
       align-items: center;
       gap: 14px;
       text-align: center;
-      padding: 16px;
+      padding: 20px;
+      z-index: 10;
     }
-    .overlay.active {
+    .overlay.active, .settings-modal.active {
       display: flex;
     }
-    .overlay h2 {
+    .overlay h2, .settings-modal h2 {
       margin: 0;
-      font-size: 32px;
+      font-size: 28px;
       font-weight: 800;
       color: var(--text-dark);
     }
     .overlay-actions {
       display: flex;
       gap: 10px;
+    }
+    .setting-card {
+      width: 100%;
+      max-width: 280px;
+      background: #faf8ef;
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(119, 110, 101, 0.15);
+    }
+    .setting-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-dark);
+    }
+    .toggle-btn {
+      min-width: 64px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: #bbada0;
+    }
+    .toggle-btn.on {
+      background: #edc22e;
+      color: #fff;
+    }
+    .setting-hint {
+      margin: 0;
+      font-size: 12px;
+      color: #8f7a66;
     }
   </style>
 </head>
@@ -197,17 +233,35 @@
         <a id="openExternalBtn" class="open-link" href="./" target="_blank" rel="noopener">앱 열기</a>
         <button id="undoBtn" type="button" disabled>취소</button>
         <button id="newBtn" type="button">새 게임</button>
+        <button id="settingsBtn" type="button" aria-label="사운드 설정">설정</button>
       </div>
     </div>
 
     <div class="board-wrap" id="boardWrap">
       <canvas id="gameCanvas" tabindex="0" aria-label="2048 게임 보드"></canvas>
+
       <div class="overlay" id="overlay">
         <h2 id="overlayTitle">게임 오버!</h2>
         <div class="overlay-actions">
           <button id="keepPlayingBtn" type="button" style="display:none;">계속하기</button>
           <button id="retryBtn" type="button">다시 도전</button>
         </div>
+      </div>
+
+      <div class="settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-label="사운드 설정">
+        <h2>사운드 설정</h2>
+        <div class="setting-card">
+          <div class="setting-row">
+            <span>효과음 (SFX)</span>
+            <button id="sfxToggleBtn" class="toggle-btn on" type="button">켜짐</button>
+          </div>
+          <div class="setting-row">
+            <span>배경음악 (BGM)</span>
+            <button id="bgmToggleBtn" class="toggle-btn on" type="button">켜짐</button>
+          </div>
+          <p class="setting-hint">브라우저 정책상 첫 터치 또는 키 입력 시 재생됩니다.</p>
+        </div>
+        <button id="closeSettingsBtn" type="button">닫기</button>
       </div>
     </div>
   </div>
@@ -218,6 +272,7 @@
       const ANIM_MS = 130;
       const STORAGE_STATE_KEY = '2048_pwa_state_v1';
       const STORAGE_BEST_KEY = '2048_pwa_best_v1';
+      const STORAGE_AUDIO_KEY = '2048_pwa_audio_v1';
       const MAX_UNDO = 5;
 
       const canvas = document.getElementById('gameCanvas');
@@ -227,12 +282,193 @@
       const bestEl = document.getElementById('bestVal');
       const undoBtn = document.getElementById('undoBtn');
       const newBtn = document.getElementById('newBtn');
+      const settingsBtn = document.getElementById('settingsBtn');
+      const settingsModal = document.getElementById('settingsModal');
+      const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+      const sfxToggleBtn = document.getElementById('sfxToggleBtn');
+      const bgmToggleBtn = document.getElementById('bgmToggleBtn');
       const overlay = document.getElementById('overlay');
       const overlayTitle = document.getElementById('overlayTitle');
       const keepPlayingBtn = document.getElementById('keepPlayingBtn');
       const retryBtn = document.getElementById('retryBtn');
       const installBtn = document.getElementById('installBtn');
       const openExternalBtn = document.getElementById('openExternalBtn');
+
+      // --- Web Audio API Synthesizer (Zero external audio files, battery-friendly) ---
+      const SoundEngine = (() => {
+        let audioCtx = null;
+        let bgmTimer = null;
+        let stepIndex = 0;
+        let settings = { sfx: true, bgm: true };
+
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_AUDIO_KEY) || 'null');
+          if (saved && typeof saved === 'object') {
+            settings.sfx = saved.sfx !== false;
+            settings.bgm = saved.bgm !== false;
+          }
+        } catch (_) {}
+
+        // Warm pentatonic ambient progression (Hz)
+        const BGM_NOTES = [
+          261.63, 329.63, 392.00, 493.88,
+          220.00, 261.63, 329.63, 392.00,
+          174.61, 220.00, 261.63, 349.23,
+          196.00, 246.94, 293.66, 392.00
+        ];
+
+        function saveSettings() {
+          try {
+            localStorage.setItem(STORAGE_AUDIO_KEY, JSON.stringify(settings));
+          } catch (_) {}
+        }
+
+        function ensureContext() {
+          if (!settings.sfx && !settings.bgm) return null;
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return null;
+            audioCtx = new Ctx();
+          }
+          if (audioCtx.state === 'suspended' && !document.hidden) {
+            audioCtx.resume().catch(() => {});
+          }
+          return audioCtx;
+        }
+
+        function playTone(freq, duration, type = 'sine', peakGain = 0.08, delay = 0, slideTo = null) {
+          const c = ensureContext();
+          if (!c || c.state !== 'running') return;
+          const now = c.currentTime + delay;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          if (slideTo) {
+            osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+          }
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(peakGain, now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(c.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        }
+
+        function playMove() {
+          if (!settings.sfx) return;
+          playTone(190, 0.065, 'triangle', 0.06, 0, 135);
+        }
+
+        function playMerge(maxVal) {
+          if (!settings.sfx) return;
+          const tier = Math.min(11, Math.max(1, Math.log2(maxVal || 4)));
+          const baseFreq = 260 * Math.pow(1.06, tier);
+          playTone(baseFreq, 0.13, 'sine', 0.10, 0, baseFreq * 1.25);
+          playTone(baseFreq * 1.5, 0.14, 'triangle', 0.05, 0.03);
+        }
+
+        function playWin() {
+          if (!settings.sfx) return;
+          [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+            playTone(f, 0.24, 'triangle', 0.09, idx * 0.09);
+          });
+        }
+
+        function playGameOver() {
+          if (!settings.sfx) return;
+          [349.23, 311.13, 277.18, 220.0].forEach((f, idx) => {
+            playTone(f, 0.22, 'sawtooth', 0.04, idx * 0.11);
+          });
+        }
+
+        function scheduleBgmStep() {
+          if (!settings.bgm || document.hidden) return;
+          const c = ensureContext();
+          if (c && c.state === 'running') {
+            const freq = BGM_NOTES[stepIndex % BGM_NOTES.length];
+            playTone(freq, 0.42, 'sine', 0.022, 0);
+            if (stepIndex % 4 === 0) {
+              playTone(freq * 0.5, 0.65, 'triangle', 0.018, 0);
+            }
+            stepIndex++;
+          }
+        }
+
+        function startBgm() {
+          if (!settings.bgm || document.hidden) return;
+          ensureContext();
+          if (bgmTimer) return;
+          bgmTimer = setInterval(scheduleBgmStep, 520);
+        }
+
+        function stopBgm() {
+          if (bgmTimer) {
+            clearInterval(bgmTimer);
+            bgmTimer = null;
+          }
+        }
+
+        function suspendForBackground() {
+          stopBgm();
+          if (audioCtx && audioCtx.state === 'running') {
+            audioCtx.suspend().catch(() => {});
+          }
+        }
+
+        function resumeFromForeground() {
+          if (settings.bgm) {
+            startBgm();
+          } else if (settings.sfx && audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+        }
+
+        function unlock() {
+          if (!settings.sfx && !settings.bgm) return;
+          ensureContext();
+          if (settings.bgm) startBgm();
+        }
+
+        function setSfx(enabled) {
+          settings.sfx = Boolean(enabled);
+          saveSettings();
+          if (settings.sfx) {
+            unlock();
+            playTone(440, 0.08, 'sine', 0.07);
+          } else if (!settings.bgm && audioCtx) {
+            audioCtx.suspend().catch(() => {});
+          }
+        }
+
+        function setBgm(enabled) {
+          settings.bgm = Boolean(enabled);
+          saveSettings();
+          if (settings.bgm) {
+            startBgm();
+          } else {
+            stopBgm();
+            if (!settings.sfx && audioCtx) {
+              audioCtx.suspend().catch(() => {});
+            }
+          }
+        }
+
+        return {
+          getSettings: () => ({ ...settings }),
+          setSfx,
+          setBgm,
+          unlock,
+          playMove,
+          playMerge,
+          playWin,
+          playGameOver,
+          suspendForBackground,
+          resumeFromForeground
+        };
+      })();
 
       // Offscreen background cache
       const bgCache = document.createElement('canvas');
@@ -457,6 +693,17 @@
         }
       }
 
+      function updateAudioButtons() {
+        const { sfx, bgm } = SoundEngine.getSettings();
+        sfxToggleBtn.textContent = sfx ? '켜짐' : '꺼짐';
+        sfxToggleBtn.classList.toggle('on', sfx);
+        sfxToggleBtn.setAttribute('aria-pressed', String(sfx));
+
+        bgmToggleBtn.textContent = bgm ? '켜짐' : '꺼짐';
+        bgmToggleBtn.classList.toggle('on', bgm);
+        bgmToggleBtn.setAttribute('aria-pressed', String(bgm));
+      }
+
       function flushSave() {
         if (saveTimer) {
           clearTimeout(saveTimer);
@@ -475,9 +722,11 @@
       }
 
       function move(dir) {
+        if (settingsModal.classList.contains('active')) return;
         if (over || (won && !keepPlaying)) return;
 
-        // dir: 0=up, 1=right, 2=down, 3=left
+        SoundEngine.unlock();
+
         const prevGrid = cloneGrid(grid);
         const prevScore = score;
         const prevWon = won;
@@ -487,6 +736,7 @@
         const animList = [];
         let moved = false;
         let gained = 0;
+        let maxMerged = 0;
 
         const getCoord = (line, idx) => {
           if (dir === 0) return [idx, line];
@@ -515,6 +765,7 @@
               const mergedVal = cur.val * 2;
               nextGrid[tr][tc] = mergedVal;
               gained += mergedVal;
+              if (mergedVal > maxMerged) maxMerged = mergedVal;
               if (mergedVal === 2048) won = true;
 
               animList.push({ type: 'move', fromR: cur.r, fromC: cur.c, toR: tr, toC: tc, val: cur.val });
@@ -542,7 +793,18 @@
         animations = animList;
         spawnRandomTile(true);
 
+        const justWon = !prevWon && won;
         if (!canMove()) over = true;
+
+        if (justWon) {
+          SoundEngine.playWin();
+        } else if (over) {
+          SoundEngine.playGameOver();
+        } else if (maxMerged > 0) {
+          SoundEngine.playMerge(maxMerged);
+        } else {
+          SoundEngine.playMove();
+        }
 
         updateUI();
         scheduleSave();
@@ -551,6 +813,8 @@
 
       function undo() {
         if (history.length === 0) return;
+        SoundEngine.unlock();
+        SoundEngine.playMove();
         const prev = history.pop();
         grid = prev.grid;
         score = prev.score;
@@ -563,6 +827,8 @@
       }
 
       function startNewGame() {
+        SoundEngine.unlock();
+        SoundEngine.playMove();
         grid = createEmptyGrid();
         score = 0;
         won = false;
@@ -595,8 +861,36 @@
         }
       }
 
+      // Settings modal controls
+      settingsBtn.addEventListener('click', () => {
+        SoundEngine.unlock();
+        updateAudioButtons();
+        settingsModal.classList.add('active');
+      });
+
+      closeSettingsBtn.addEventListener('click', () => {
+        settingsModal.classList.remove('active');
+        canvas.focus({ preventScroll: true });
+      });
+
+      sfxToggleBtn.addEventListener('click', () => {
+        const cur = SoundEngine.getSettings().sfx;
+        SoundEngine.setSfx(!cur);
+        updateAudioButtons();
+      });
+
+      bgmToggleBtn.addEventListener('click', () => {
+        const cur = SoundEngine.getSettings().bgm;
+        SoundEngine.setBgm(!cur);
+        updateAudioButtons();
+      });
+
       // Keyboard controls
       window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && settingsModal.classList.contains('active')) {
+          settingsModal.classList.remove('active');
+          return;
+        }
         const keyMap = {
           ArrowUp: 0, w: 0, W: 0,
           ArrowRight: 1, d: 1, D: 1,
@@ -618,6 +912,8 @@
       let tracking = false;
 
       boardWrap.addEventListener('pointerdown', (e) => {
+        if (settingsModal.classList.contains('active')) return;
+        SoundEngine.unlock();
         canvas.focus({ preventScroll: true });
         startX = e.clientX;
         startY = e.clientY;
@@ -649,19 +945,24 @@
         updateUI();
       });
 
-      // Battery lifecycle hooks
+      // Battery & audio lifecycle hooks
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
           if (rafId) {
             cancelAnimationFrame(rafId);
             rafId = null;
           }
+          SoundEngine.suspendForBackground();
           flushSave();
         } else {
+          SoundEngine.resumeFromForeground();
           requestRender(0);
         }
       });
-      window.addEventListener('pagehide', flushSave);
+      window.addEventListener('pagehide', () => {
+        SoundEngine.suspendForBackground();
+        flushSave();
+      });
       window.addEventListener('resize', resizeCanvas);
 
       // Detect iframe (Google Sites) vs standalone
@@ -694,6 +995,7 @@
         });
       }
 
+      updateAudioButtons();
       resizeCanvas();
       if (!loadSavedGame()) {
         startNewGame();
