@@ -203,6 +203,22 @@
       background: #edc22e;
       color: #fff;
     }
+    .lang-select {
+      appearance: none;
+      -webkit-appearance: none;
+      border: 1px solid #d6cdc4;
+      border-radius: 6px;
+      background: #eee4da;
+      color: var(--text-dark);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    .lang-select:focus {
+      outline: 2px solid #8f7a66;
+      outline-offset: 1px;
+    }
     .setting-hint {
       margin: 0;
       font-size: 12px;
@@ -216,24 +232,24 @@
       <h1 class="title">2048</h1>
       <div class="scores">
         <div class="score-box">
-          <div class="score-label">점수</div>
+          <div class="score-label" id="scoreLabel">점수</div>
           <div class="score-val" id="scoreVal">0</div>
         </div>
         <div class="score-box">
-          <div class="score-label">최고</div>
+          <div class="score-label" id="bestLabel">최고</div>
           <div class="score-val" id="bestVal">0</div>
         </div>
       </div>
     </div>
 
     <div class="controls">
-      <p class="subtitle">타일을 합쳐 <strong>2048</strong>을 만드세요!</p>
+      <p class="subtitle" id="subtitle">타일을 합쳐 <strong>2048</strong>을 만드세요!</p>
       <div class="btn-group">
         <button id="installBtn" type="button">앱 설치</button>
         <a id="openExternalBtn" class="open-link" href="./" target="_blank" rel="noopener">앱 열기</a>
         <button id="undoBtn" type="button" disabled>취소</button>
         <button id="newBtn" type="button">새 게임</button>
-        <button id="settingsBtn" type="button" aria-label="사운드 설정">설정</button>
+        <button id="settingsBtn" type="button" aria-label="설정">설정</button>
       </div>
     </div>
 
@@ -248,18 +264,26 @@
         </div>
       </div>
 
-      <div class="settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-label="사운드 설정">
-        <h2>사운드 설정</h2>
+      <div class="settings-modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <h2 id="settingsTitle">설정</h2>
         <div class="setting-card">
           <div class="setting-row">
-            <span>효과음 (SFX)</span>
+            <span id="sfxLabel">효과음 (SFX)</span>
             <button id="sfxToggleBtn" class="toggle-btn on" type="button">켜짐</button>
           </div>
           <div class="setting-row">
-            <span>배경음악 (BGM)</span>
+            <span id="bgmLabel">배경음악 (BGM)</span>
             <button id="bgmToggleBtn" class="toggle-btn on" type="button">켜짐</button>
           </div>
-          <p class="setting-hint">브라우저 정책상 첫 터치 또는 키 입력 시 재생됩니다.</p>
+          <div class="setting-row">
+            <label for="langSelect" id="langLabel">언어</label>
+            <select id="langSelect" class="lang-select">
+              <option value="auto" id="langOptAuto">시스템 기본</option>
+              <option value="ko">한국어</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <p class="setting-hint" id="settingHint">브라우저 정책상 첫 터치 또는 키 입력 시 재생됩니다.</p>
         </div>
         <button id="closeSettingsBtn" type="button">닫기</button>
       </div>
@@ -273,17 +297,81 @@
       const STORAGE_STATE_KEY = '2048_pwa_state_v1';
       const STORAGE_BEST_KEY = '2048_pwa_best_v1';
       const STORAGE_AUDIO_KEY = '2048_pwa_audio_v1';
+      const STORAGE_LANG_KEY = '2048_pwa_lang_v1';
       const MAX_UNDO = 5;
+
+      const I18N = {
+        ko: {
+          pageTitle: '2048 클래식 퍼즐',
+          scoreLabel: '점수',
+          bestLabel: '최고',
+          subtitleHtml: '타일을 합쳐 <strong>2048</strong>을 만드세요!',
+          install: '앱 설치',
+          openExternal: '앱 열기',
+          undo: '취소',
+          newGame: '새 게임',
+          settings: '설정',
+          boardAria: '2048 게임 보드',
+          winTitle: '2048 달성!',
+          gameOverTitle: '게임 오버!',
+          keepPlaying: '계속하기',
+          retry: '다시 도전',
+          settingsTitle: '설정',
+          sfxLabel: '효과음 (SFX)',
+          bgmLabel: '배경음악 (BGM)',
+          langLabel: '언어',
+          langAuto: '시스템 기본',
+          on: '켜짐',
+          off: '꺼짐',
+          settingHint: '브라우저 정책상 첫 터치 또는 키 입력 시 재생됩니다.',
+          close: '닫기'
+        },
+        en: {
+          pageTitle: '2048 Classic Puzzle',
+          scoreLabel: 'SCORE',
+          bestLabel: 'BEST',
+          subtitleHtml: 'Join the tiles, get to <strong>2048!</strong>',
+          install: 'Install',
+          openExternal: 'Open',
+          undo: 'Undo',
+          newGame: 'New Game',
+          settings: 'Settings',
+          boardAria: '2048 Game Board',
+          winTitle: 'You Win!',
+          gameOverTitle: 'Game Over!',
+          keepPlaying: 'Keep Going',
+          retry: 'Try Again',
+          settingsTitle: 'Settings',
+          sfxLabel: 'Sound Effects (SFX)',
+          bgmLabel: 'Background Music (BGM)',
+          langLabel: 'Language',
+          langAuto: 'System Default',
+          on: 'On',
+          off: 'Off',
+          settingHint: 'Audio starts on your first touch or key press due to browser policy.',
+          close: 'Close'
+        }
+      };
 
       const canvas = document.getElementById('gameCanvas');
       const ctx = canvas.getContext('2d', { alpha: false });
       const boardWrap = document.getElementById('boardWrap');
+      const scoreLabelEl = document.getElementById('scoreLabel');
+      const bestLabelEl = document.getElementById('bestLabel');
+      const subtitleEl = document.getElementById('subtitle');
       const scoreEl = document.getElementById('scoreVal');
       const bestEl = document.getElementById('bestVal');
       const undoBtn = document.getElementById('undoBtn');
       const newBtn = document.getElementById('newBtn');
       const settingsBtn = document.getElementById('settingsBtn');
       const settingsModal = document.getElementById('settingsModal');
+      const settingsTitleEl = document.getElementById('settingsTitle');
+      const sfxLabelEl = document.getElementById('sfxLabel');
+      const bgmLabelEl = document.getElementById('bgmLabel');
+      const langLabelEl = document.getElementById('langLabel');
+      const langSelect = document.getElementById('langSelect');
+      const langOptAuto = document.getElementById('langOptAuto');
+      const settingHintEl = document.getElementById('settingHint');
       const closeSettingsBtn = document.getElementById('closeSettingsBtn');
       const sfxToggleBtn = document.getElementById('sfxToggleBtn');
       const bgmToggleBtn = document.getElementById('bgmToggleBtn');
@@ -293,6 +381,59 @@
       const retryBtn = document.getElementById('retryBtn');
       const installBtn = document.getElementById('installBtn');
       const openExternalBtn = document.getElementById('openExternalBtn');
+
+      let langPref = 'auto';
+      try {
+        const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
+        if (savedLang === 'ko' || savedLang === 'en' || savedLang === 'auto') {
+          langPref = savedLang;
+        }
+      } catch (_) {}
+
+      function detectSystemLang() {
+        const langs = Array.isArray(navigator.languages) && navigator.languages.length
+          ? navigator.languages
+          : [navigator.language || 'en'];
+        const primary = String(langs[0] || 'en').toLowerCase();
+        return primary.startsWith('ko') ? 'ko' : 'en';
+      }
+
+      function getEffectiveLang() {
+        return langPref === 'auto' ? detectSystemLang() : langPref;
+      }
+
+      function t(key) {
+        const lang = getEffectiveLang();
+        return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+      }
+
+      function applyLanguage() {
+        const lang = getEffectiveLang();
+        document.documentElement.lang = lang;
+        document.title = t('pageTitle');
+        scoreLabelEl.textContent = t('scoreLabel');
+        bestLabelEl.textContent = t('bestLabel');
+        subtitleEl.innerHTML = t('subtitleHtml');
+        installBtn.textContent = t('install');
+        openExternalBtn.textContent = t('openExternal');
+        undoBtn.textContent = t('undo');
+        newBtn.textContent = t('newGame');
+        settingsBtn.textContent = t('settings');
+        settingsBtn.setAttribute('aria-label', t('settings'));
+        canvas.setAttribute('aria-label', t('boardAria'));
+        keepPlayingBtn.textContent = t('keepPlaying');
+        retryBtn.textContent = t('retry');
+        settingsTitleEl.textContent = t('settingsTitle');
+        sfxLabelEl.textContent = t('sfxLabel');
+        bgmLabelEl.textContent = t('bgmLabel');
+        langLabelEl.textContent = t('langLabel');
+        langOptAuto.textContent = t('langAuto');
+        langSelect.value = langPref;
+        settingHintEl.textContent = t('settingHint');
+        closeSettingsBtn.textContent = t('close');
+        updateAudioButtons();
+        updateUI();
+      }
 
       // --- Web Audio API Synthesizer (Zero external audio files, battery-friendly) ---
       const SoundEngine = (() => {
@@ -681,11 +822,11 @@
         undoBtn.disabled = history.length === 0;
 
         if (won && !keepPlaying) {
-          overlayTitle.textContent = '2048 달성!';
+          overlayTitle.textContent = t('winTitle');
           keepPlayingBtn.style.display = 'inline-flex';
           overlay.classList.add('active');
         } else if (over) {
-          overlayTitle.textContent = '게임 오버!';
+          overlayTitle.textContent = t('gameOverTitle');
           keepPlayingBtn.style.display = 'none';
           overlay.classList.add('active');
         } else {
@@ -695,11 +836,11 @@
 
       function updateAudioButtons() {
         const { sfx, bgm } = SoundEngine.getSettings();
-        sfxToggleBtn.textContent = sfx ? '켜짐' : '꺼짐';
+        sfxToggleBtn.textContent = sfx ? t('on') : t('off');
         sfxToggleBtn.classList.toggle('on', sfx);
         sfxToggleBtn.setAttribute('aria-pressed', String(sfx));
 
-        bgmToggleBtn.textContent = bgm ? '켜짐' : '꺼짐';
+        bgmToggleBtn.textContent = bgm ? t('on') : t('off');
         bgmToggleBtn.classList.toggle('on', bgm);
         bgmToggleBtn.setAttribute('aria-pressed', String(bgm));
       }
@@ -885,6 +1026,20 @@
         updateAudioButtons();
       });
 
+      langSelect.addEventListener('change', () => {
+        langPref = langSelect.value;
+        try {
+          localStorage.setItem(STORAGE_LANG_KEY, langPref);
+        } catch (_) {}
+        applyLanguage();
+      });
+
+      window.addEventListener('languagechange', () => {
+        if (langPref === 'auto') {
+          applyLanguage();
+        }
+      });
+
       // Keyboard controls
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && settingsModal.classList.contains('active')) {
@@ -995,7 +1150,7 @@
         });
       }
 
-      updateAudioButtons();
+      applyLanguage();
       resizeCanvas();
       if (!loadSavedGame()) {
         startNewGame();
