@@ -1,4 +1,4 @@
-const CACHE_NAME = '2048-pwa-v5';
+const CACHE_NAME = '2048-pwa-v6';
 const ASSETS = [
   './',
   './index.html',
