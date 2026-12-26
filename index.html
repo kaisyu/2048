@@ -646,6 +646,7 @@
       let animUntil = 0;
       let saveTimer = null;
       let aiRunning = false;
+      let aiUsedThisGame = false;
       let aiTimer = null;
       const AI_STEP_MS = 175;
 
@@ -837,7 +838,7 @@
 
       function updateUI() {
         scoreEl.textContent = String(score);
-        if (score > best) {
+        if (!aiUsedThisGame && score > best) {
           best = score;
           localStorage.setItem(STORAGE_BEST_KEY, String(best));
         }
@@ -1027,7 +1028,9 @@
         if (over || (won && !keepPlaying)) {
           startNewGame();
         }
+        aiUsedThisGame = true;
         aiRunning = true;
+        flushSave();
         updateAIButton();
         scheduleNextAIStep();
       }
@@ -1059,7 +1062,7 @@
         }
         try {
           localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify({
-            grid, score, won, keepPlaying, over
+            grid, score, won, keepPlaying, over, aiUsedThisGame
           }));
         } catch (_) {}
       }
@@ -1182,6 +1185,7 @@
         won = false;
         keepPlaying = false;
         over = false;
+        aiUsedThisGame = false;
         history = [];
         animations = [];
         spawnRandomTile(false);
@@ -1202,6 +1206,7 @@
           won = Boolean(data.won);
           keepPlaying = Boolean(data.keepPlaying);
           over = Boolean(data.over);
+          aiUsedThisGame = Boolean(data.aiUsedThisGame);
           updateUI();
           return true;
         } catch (_) {
